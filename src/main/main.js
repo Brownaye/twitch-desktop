@@ -100,8 +100,9 @@ function createWindow() {
       config.update((c) => { c.settings.windowBounds = win.getBounds(); });
     }, 800);
   };
-  win.on('moved', remember);
-  win.on('resized', remember);
+  // 'moved' and 'resized' (once, when a drag ends) only exist on Windows and macOS; Linux gets the continuous
+  // 'move' and 'resize', and remember() waits for them to stop.
+  for (const ev of ['moved', 'resized', 'move', 'resize']) win.on(ev, remember);
   win.on('close', (e) => {
     if (!quitting && config.get().settings.closeToTray !== false) {
       e.preventDefault();

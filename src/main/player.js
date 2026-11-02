@@ -52,6 +52,7 @@ let liveSince = 0;        // when the live stream on screen started being watche
 let liveLogins = new Set(); // channels live right now (from the Twitch source status)
 let dragging = false;     // the docked player and the app are being dragged together
 let dragTimer = null;     // where the app was before it was slid away
+let settleUntil = 0;      // Linux: window geometry is still changing after a fullscreen switch until this time
 
 const mode = () => (MODES.includes(config.get().settings.playerMode) ? config.get().settings.playerMode : 'docked');
 const alive = () => !!player && !player.isDestroyed();
@@ -592,7 +593,10 @@ function create() {
   player = new BrowserWindow({
     ...targetBounds(),
     frame: false,
-    parent: mode() === 'docked' ? win : undefined,
+    // Linux: no parent at creation. Electron types a child window as a dialog on X11 and GNOME-family window
+    // managers (Muffin, Mutter) refuse to fullscreen or maximise anything but a normal window; applyMode() sets the
+    // parent afterwards, which only marks the player transient for the app and leaves its type alone.
+    parent: mode() === 'docked' && process.platform !== 'linux' ? win : undefined,
     show: false,
     resizable: true,
     minimizable: false,
@@ -652,8 +656,8 @@ function create() {
   });
 
   // Width is the user's to change (drag an edge); height always follows 16:9 (PiP: the OS keeps the ratio).
-  player.on('resized', () => {
-    if (docking || animating || dragging || player.isFullScreen()) return;
+  const resized = () => {
+    if (!alive() || docking || animating || dragging || player.isFullScreen()) return;
     const m = mode();
     const b = player.getBounds();
     if (m === 'docked') {
@@ -666,7 +670,19 @@ function create() {
     }
     saveFloat();
     dock();
-  });
+  };
+  if (process.platform === 'linux') {
+    // 'resized' (once, when a drag ends) only exists on Windows and macOS. Linux gets a 'resize' for every step,
+    // including the ones this code makes (docking, animating, going fullscreen and back): those are skipped, and
+    // the last of the user's counts once they have stopped for a moment.
+    let resizeTimer = null;
+    player.on('resize', () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = null;
+      if (docking || animating || dragging || player.isFullScreen() || Date.now() < settleUntil) return;
+      resizeTimer = setTimeout(resized, 150);
+    });
+  } else player.on('resized', resized);
   // A floating player drags its chat along and remembers where it was left.
   player.on('move', () => {
     if (mode() === 'docked' || animating || player.isFullScreen()) return;
@@ -674,8 +690,8 @@ function create() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(saveFloat, 400);
   });
-  player.on('enter-full-screen', () => syncChat());
-  player.on('leave-full-screen', () => setTimeout(() => { dock(); syncChat(); }, 50));
+  player.on('enter-full-screen', () => { settleUntil = Date.now() + 400; syncChat(); });
+  player.on('leave-full-screen', () => { settleUntil = Date.now() + 400; setTimeout(() => { dock(); syncChat(); }, 50); });
   player.on('close', () => {
     noteLeave();
     clearInterval(timer); timer = null;
