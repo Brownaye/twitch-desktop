@@ -1,7 +1,7 @@
 'use strict';
-// OpenRouter, used for two things, each off unless turned on in Settings with the user's own OpenRouter key: the
-// live chat recap ("What's going on?") in the player's chat panel, and telling when a heart channel that has just
-// gone live is past its "starting soon" screen (hearts.js).
+// OpenRouter, used for three things, each off unless turned on in Settings with the user's own OpenRouter key: the
+// live chat recap ("What's going on?") in the player's chat panel, telling when a heart channel that has just
+// gone live is past its "starting soon" screen (hearts.js), and choosing the Discover suggestions (discover.js).
 const config = require('./config');
 const log = require('./log');
 
@@ -71,4 +71,31 @@ async function isIntroScreen({ streamer, title, image }) {
   return waiting === started ? null : waiting;
 }
 
-module.exports = { enabled, summarizeChat, introEnabled, isIntroScreen };
+const suggestEnabled = () => config.get().settings.discoverAi === true && !!config.openrouter().key;
+
+// Discover > For you: choose among live streams (already narrowed to the categories this person watches) the ones
+// they are most likely to enjoy. Gives [{ login, why }], or null when the model gave nothing usable.
+async function suggest({ games, watched, candidates, count }) {
+  if (!suggestEnabled()) return null;
+  const clip = (s, n) => String(s || '').replace(/\s+/g, ' ').slice(0, n);
+  const taste = watched.map((c) => `${c.name} | ${c.game || '?'}${c.hours ? ` | ${c.hours}h watched this month` : ''}${c.title ? ` | "${clip(c.title, 80)}"` : ''}`).join('\n');
+  const list = candidates.map((c) => `${c.login} | ${c.game} | ${c.viewers} viewers | "${clip(c.title, 90)}"${c.tags.length ? ` | ${c.tags.join(', ')}` : ''}`).join('\n');
+  const prompt = `Someone uses a Twitch app and wants to find new channels. Here is what they watch.\n\nCategories (share of their interest): ${games.map((g) => `${g.name} ${g.share}%`).join(', ')}\n\nChannels they follow and watch most (name | category | recent title):\n${taste}\n\nThese channels are live right now and they do not follow them (login | category | viewers | title | tags):\n${list}\n\nChoose the ${count} they are most likely to enjoy. Go by what the titles and tags say about the content and its tone, not just by size: a smaller stream that fits well beats a huge one that only shares a category. Spread the picks over their categories roughly in line with their interest. Skip reruns, 24/7 channels, gambling and giveaway bait.\n\nReply with a JSON array only, best first: [{"login":"<login exactly as listed>","why":"<one plain sentence, max 14 words, on why it fits them>"}]`;
+  const out = await chat([{ role: 'system', content: SYSTEM }, { role: 'user', content: prompt }], { maxTokens: 1400, temperature: 0.4, timeoutMs: 60000 });
+  if (!out) return null;
+  const a = out.indexOf('['), b = out.lastIndexOf(']');
+  if (a < 0 || b <= a) return null;
+  try {
+    const rows = JSON.parse(out.slice(a, b + 1));
+    const seen = new Set();
+    return rows
+      .filter((r) => r && typeof r.login === 'string' && !seen.has(r.login.toLowerCase()) && seen.add(r.login.toLowerCase()))
+      .map((r) => ({ login: r.login.toLowerCase(), why: clip(r.why, 140) }))
+      .slice(0, count);
+  } catch (e) {
+    log.warn('ai', `suggestions were not valid JSON: ${e.message}`);
+    return null;
+  }
+}
+
+module.exports = { enabled, summarizeChat, introEnabled, isIntroScreen, suggestEnabled, suggest };

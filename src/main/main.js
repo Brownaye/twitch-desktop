@@ -3,6 +3,7 @@
 // for favourites, go-live pop-ups in the player for hearts, and the IPC for everything the window and the player panels ask for.
 const path = require('path');
 const fs = require('fs');
+const { fileURLToPath } = require('url');
 const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, shell, nativeImage, screen } = require('electron');
 const config = require('./config');
 const store = require('./store');
@@ -16,6 +17,8 @@ const raids = require('./raids');
 const emotes = require('./emotes');
 const schedule = require('./schedule');
 const hearts = require('./hearts');
+const links = require('./links');
+const discover = require('./discover');
 const updater = require('./updater');
 const log = require('./log');
 
@@ -42,7 +45,7 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => showWindow());
+  app.on('second-instance', (_e, argv) => openLink(links.fromArgs(argv)));
 }
 
 function send(channel, ...args) {
@@ -54,6 +57,22 @@ function showWindow() {
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
+}
+
+// A twitch.tv link from the command line (links.js): bring the app up and play it. No link just shows the window.
+async function openLink(link) {
+  showWindow();
+  if (!link || link.kind === 'home' || !win || config.get().settings.paused) return;
+  try {
+    if (link.kind === 'vod') {
+      if (player.nowPlaying() !== link.id || link.at != null) await player.play(await links.vodMeta(link.id, link.at));
+    } else if (player.nowPlaying() !== `live:${link.login}`) {
+      const c = poller.status.channels.find((x) => x.login === link.login && x.live);
+      await player.play(c ? player.liveMeta(c) : await links.liveMeta(link.login));
+    }
+  } catch (e) {
+    log.warn('link', `could not open ${link.kind} ${link.id || link.login}: ${e.message}`);
+  }
 }
 
 // Where the window was last left, if that is still on a screen; otherwise the bottom-right corner.
@@ -82,9 +101,22 @@ function createWindow() {
     show: !config.get().settings.startMinimized,
     icon: ICON,
     title: NAME,
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false },
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false, webviewTag: true },
   });
   win.setMenuBarVisibility(false);
+  // The Chat tab is the live chat page in a <webview>. Nothing else may be put in one, and it gets the chat
+  // page's own bridge whatever the window asked for.
+  const chatPage = path.join(config.ROOT, 'src', 'renderer', 'livechat.html');
+  win.webContents.on('will-attach-webview', (e, prefs, params) => {
+    let file = '';
+    try { file = fileURLToPath(String(params.src || '').split(/[?#]/)[0]); } catch { /* not a file */ }
+    if (path.normalize(file).toLowerCase() !== path.normalize(chatPage).toLowerCase()) { e.preventDefault(); return; }
+    prefs.preload = path.join(__dirname, 'livechat-preload.js');
+    prefs.nodeIntegration = false;
+    prefs.contextIsolation = true;
+    prefs.sandbox = false;
+  });
+  win.webContents.on('did-attach-webview', (_e, wc) => player.setTabChat(wc));
   win.webContents.on('console-message', ({ level, message, lineNumber, sourceId }) => {
     if (level === 'warning' || level === 'error') log.error('renderer', `${message} (${String(sourceId).split('/').pop()}:${lineNumber})`);
   });
@@ -109,12 +141,13 @@ function createWindow() {
       win.hide();
     }
   });
-  win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.setWindowOpenHandler(({ url }) => { links.openInBrowser(url); return { action: 'deny' }; });
 }
 
-// Dev helpers (for checking changes without a mouse): --view=<live|continue|vods|channels|settings> picks a tab,
-// --screenshot=<file> saves the window after --shot-delay (4 s), --click=[chat:|player:]<selector>@<ms> clicks,
-// --eval=[chat:|player:]<js>@<ms> runs a snippet, --shot=<file>@<ms> saves the window and any player/chat panel.
+// Dev helpers (for checking changes without a mouse): --view=<live|continue|vods|schedule|channels|discover|chat|settings> picks a tab,
+// --screenshot=<file> saves the window after --shot-delay (4 s), --click=[chat:|tabchat:|player:]<selector>@<ms> clicks,
+// --eval=[chat:|tabchat:|player:]<js>@<ms> runs a snippet, --shot=<file>@<ms> saves the window and any player/chat panel.
+// chat: is the panel under the player, tabchat: the chat page in the Chat tab.
 function devHooks() {
   const arg = (name) => (process.argv.find((a) => a.startsWith(name)) || '').slice(name.length);
   const timed = (flag) => process.argv.filter((a) => a.startsWith(flag)).map((a) => { const [v, ms] = a.slice(flag.length).split('@'); return { v, ms: Number(ms) || 8000 }; });
@@ -129,12 +162,12 @@ function devHooks() {
     }, Number(arg('--shot-delay=')) || 4000);
     if (timed('--click=').length) showWindow(); // clicks may open the player, which only shows beside a visible window
     for (const { v, ms } of timed('--eval=')) setTimeout(() => {
-      const [, where, js] = /^(?:(chat|player):)?(.*)$/.exec(v);
+      const [, where, js] = /^(?:(tabchat|chat|player):)?(.*)$/.exec(v);
       const wc = where ? player.contents(where) : win.webContents;
       if (wc) wc.executeJavaScript(js).then(() => log.info('dev', `eval ${v.slice(0, 60)}: done`), (e) => log.info('dev', `eval ${v.slice(0, 60)}: ${e.message}`));
     }, ms);
     for (const { v, ms } of timed('--click=')) setTimeout(() => {
-      const [, where, sel] = /^(?:(chat|player):)?(.*)$/.exec(v);
+      const [, where, sel] = /^(?:(tabchat|chat|player):)?(.*)$/.exec(v);
       const wc = where ? player.contents(where) : win.webContents;
       if (!wc) { log.info('dev', `click ${v}: no ${where} window`); return; }
       wc.executeJavaScript(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (el) el.click(); return !!el; })()`).then((ok) => log.info('dev', `click ${v}: ${ok ? 'done' : 'not found'}`));
@@ -337,6 +370,7 @@ ipcMain.handle('settings:update', (_e, patch) => {
   if (config.get().settings.pollSeconds !== before) poller.start();
   if ('chatRecap' in patch || 'openrouterKey' in patch) player.syncChat(); // shows or hides the recap button
   if ('cleanPlayer' in patch) player.setCleanPlayer();
+  if ('discoverLang' in patch || 'discoverAi' in patch || 'openrouterKey' in patch || 'openrouterModel' in patch) discover.reset();
   send('settings:changed', config.get().settings);
   return config.get().settings;
 });
@@ -401,9 +435,10 @@ ipcMain.handle('player:collapse', (_e, on) => player.setCollapsed(!!on));
 ipcMain.handle('player:active', (_e, id) => { player.setActive(id); return true; });
 ipcMain.handle('player:chat', (_e, on) => { player.setChat(on === undefined ? !player.chatOn() : on); return player.chatOn(); });
 ipcMain.handle('player:fullscreen', (_e, on) => player.toggleFullScreen(on));
-ipcMain.handle('player:external', (_e, url) => { if (/^https:\/\/(www\.)?twitch\.tv\//i.test(url)) shell.openExternal(url); return true; });
+ipcMain.handle('player:external', (_e, url) => { if (/^https:\/\/(www\.)?twitch\.tv\//i.test(url)) links.openInBrowser(url); return true; });
 ipcMain.handle('livechat:close', () => { player.setChat(false); return true; });
-ipcMain.handle('livechat:external', (_e, url) => { if (/^https:\/\/(www\.)?twitch\.tv\//i.test(url)) shell.openExternal(url); return true; });
+ipcMain.handle('chat:tab', (_e, on) => { player.setTabOpen(!!on); return true; });
+ipcMain.handle('livechat:external', (_e, url) => { if (/^https:\/\/(www\.)?twitch\.tv\//i.test(url)) links.openInBrowser(url); return true; });
 ipcMain.handle('livechat:recap', async (_e, payload) => {
   if (paused()) return PAUSED;
   if (!ai.enabled()) return { ok: false, error: 'The chat recap is off, or there is no OpenRouter key (Settings).' };
@@ -411,7 +446,18 @@ ipcMain.handle('livechat:recap', async (_e, payload) => {
   return text ? { ok: true, text } : { ok: false, error: 'The AI did not answer. Try again.' };
 });
 
-ipcMain.handle('open:external', (_e, url) => { if (/^https?:\/\//i.test(url)) shell.openExternal(url); return true; });
+// Discover: live channels not followed yet (discover.js).
+const guarded = (fn) => async (_e, arg) => {
+  if (paused()) return PAUSED;
+  if (!signedIn()) return SIGN_IN;
+  try { return { ok: true, ...(await fn(arg || {})) }; } catch (e) { return { ok: false, error: e.message, ...(e.code === 'SIGNED_OUT' ? { needsSignIn: true } : {}) }; }
+};
+ipcMain.handle('discover:suggest', guarded(async (o) => ({ ...(await discover.suggest(o)), aiReady: !!config.openrouter().key })));
+ipcMain.handle('discover:top', guarded((o) => discover.top(o)));
+ipcMain.handle('discover:games', guarded(() => discover.games()));
+ipcMain.handle('discover:hide', (_e, login) => discover.hide(String(login || '').toLowerCase()));
+
+ipcMain.handle('open:external', (_e, url) => { links.openInBrowser(url); return true; });
 ipcMain.handle('open:data', () => { config.ensureDir(); return shell.openPath(config.DATA_DIR); });
 ipcMain.handle('window:minimize', () => { if (win) win.minimize(); return true; });
 ipcMain.handle('window:hide', () => { if (win) win.hide(); return true; });
@@ -461,6 +507,8 @@ app.whenReady().then(() => {
   setInterval(() => { if (signedIn() && config.get().settings.syncFollows !== false) syncFollows({ quiet: true }); }, 30 * 60e3);
   setTimeout(() => { if (signedIn() && config.get().settings.syncFollows !== false) syncFollows({ quiet: true }); }, 20e3);
   const s = config.setup();
+  const link = links.fromArgs(process.argv);
+  if (link) openLink(link);
   log.info('app', `ready. v${s.version} | data: ${s.dataDir} | Twitch client ID: ${s.clientId ? 'ok' : 'missing'} | ${auth.user() ? `signed in as ${auth.user().login}` : 'signed out'} | chat recap: ${ai.enabled() ? 'on' : 'off'}${paused() ? ' | TURNED OFF (no checking)' : ''}`);
 });
 

@@ -7,14 +7,17 @@
 // settings.playerMode: 'docked' (above), 'detached' (a free window that stays up when the app is hidden, chat
 // follows it; bounds in settings.playerFloat) or 'pip' (small, always on top, no chat, header only on hover;
 // bounds in settings.playerPip, and settings.playerBeforePip is the mode to go back to).
+// The main window's Chat tab holds the same chat page in a <webview>: while that tab is on screen the chat is there
+// and the panel under the player stays away, so the player can use the whole height.
 const path = require('path');
-const { BrowserWindow, screen, shell, webContents, globalShortcut } = require('electron');
+const { BrowserWindow, screen, webContents, globalShortcut, systemPreferences } = require('electron');
 const store = require('./store');
 const raids = require('./raids');
 const config = require('./config');
 const vods = require('./vods');
 const log = require('./log');
 const ai = require('./ai');
+const links = require('./links');
 
 const HEADER = 44;       // player.css --header
 const GAP = 8;
@@ -39,6 +42,9 @@ let docking = false;
 let hiddenWithMain = false;
 let chat = null;         // the live chat BrowserWindow
 let chatReady = null;
+let tabChat = null;      // the chat page inside the main window's Chat tab (a <webview>'s webContents)
+let tabOpen = false;     // the Chat tab is the one selected in the main window
+let tabVisible = false;  // what the tab's chat page was last told about being on screen
 let current = null;      // meta of what is playing
 let animating = false;
 let saveTimer = null;
@@ -57,6 +63,8 @@ let settleUntil = 0;      // Linux: window geometry is still changing after a fu
 const mode = () => (MODES.includes(config.get().settings.playerMode) ? config.get().settings.playerMode : 'docked');
 const alive = () => !!player && !player.isDestroyed();
 const workArea = (r) => screen.getDisplayMatching(r).workArea;
+// The system's "animations off" setting: the windows jump into place instead of gliding.
+const reducedMotion = () => { try { return !!systemPreferences.getAnimationSettings().prefersReducedMotion; } catch { return false; } };
 const validRect = (r) => r && [r.x, r.y, r.width, r.height].every(Number.isFinite) && r.width > 0;
 
 // Pull a rect back onto the display it (mostly) sits on.
@@ -198,7 +206,7 @@ function animateTo(to) {
   const from = player.getBounds();
   const cFrom = chat && !chat.isDestroyed() && chat.isVisible() ? chat.getBounds() : null;
   const cTo = cFrom ? chatBounds(to) : null;
-  const start = Date.now(), dur = 240;
+  const start = Date.now(), dur = reducedMotion() ? 1 : 240;
   const lerp = (a, b, t) => Object.fromEntries(['x', 'y', 'width', 'height'].map((k) => [k, Math.round(a[k] + (b[k] - a[k]) * t)]));
   docking = animating = true;
   anim = setInterval(() => {
@@ -234,7 +242,7 @@ function slideMain(out, done) {
   const b = out || !mainHome ? w.getBounds() : mainHome; // a hidden window can report a stale position
   if (out) mainHome = b;
   const dx = (side === 'right' ? -1 : 1) * 60;
-  const start = Date.now(), dur = 220;
+  const start = Date.now(), dur = reducedMotion() ? 1 : 220;
   mainAnim = true;
   if (!out) { w.setOpacity(0); w.setBounds({ ...b, x: b.x + dx }); w.show(); }
   const iv = setInterval(() => {
@@ -252,11 +260,11 @@ function setCollapsed(on) {
   if (on && !collapsed && w.isVisible() && !w.isMinimized()) {
     collapsed = true;
     sendEdge();
-    slideMain(true, (b) => { w.hide(); w.setBounds(b); w.setOpacity(1); });
+    slideMain(true, (b) => { w.hide(); w.setBounds(b); w.setOpacity(1); syncChat(); });
   } else if (!on && collapsed) {
     collapsed = false;
     sendEdge();
-    slideMain(false);
+    slideMain(false, () => syncChat());
   }
   return collapsed;
 }
@@ -323,7 +331,40 @@ function setMode(m) {
 
 // ---------- live chat panel ----------
 const chatOn = () => config.get().settings.playerChat !== false;
-const chatWanted = () => !!(current && current.kind === 'live' && chatOn() && mode() !== 'pip');
+const tabShowing = () => tabOpen && !collapsed && appShowing(); // chat is on screen in the main window's Chat tab
+const chatWanted = () => !!(current && current.kind === 'live' && chatOn() && mode() !== 'pip' && !tabShowing());
+const chatMeta = () => {
+  const u = (store.get().twitch.users || {})[current.login] || {};
+  return { login: current.login, id: u.id || null, display: current.display, title: current.title, game: current.game, recap: ai.enabled() };
+};
+
+// The Chat tab's page follows whatever live stream is playing, whether or not the tab is the one showing, so it
+// is already there when the tab is opened. Nothing live: it leaves the channel.
+function syncTabChat() {
+  if (!tabChat || tabChat.isDestroyed()) return;
+  const live = !!(current && current.kind === 'live');
+  tabChat.send('livechat:channel', live ? chatMeta() : null);
+  const visible = live && tabShowing();
+  if (visible !== tabVisible) { tabVisible = visible; tabChat.send('livechat:visible', visible); }
+}
+
+// The main window's Chat tab made its <webview> (main.js checked it is the chat page).
+function setTabChat(wc) {
+  tabChat = wc;
+  tabVisible = false;
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  wc.on('will-navigate', (e) => e.preventDefault());
+  wc.on('console-message', ({ level, message }) => { if (level === 'warning' || level === 'error') log.error('livechat', message); });
+  wc.once('destroyed', () => { if (tabChat === wc) { tabChat = null; tabVisible = false; } });
+  wc.on('did-finish-load', () => { tabVisible = false; syncTabChat(); });
+}
+
+// The Chat tab was opened or left: chat moves between the tab and the panel under the player.
+function setTabOpen(on) {
+  if (tabOpen === !!on) return;
+  tabOpen = !!on;
+  syncChat();
+}
 
 function createChat() {
   chat = new BrowserWindow({
@@ -335,7 +376,7 @@ function createChat() {
     minimizable: false,
     maximizable: false,
     skipTaskbar: true,
-    backgroundColor: '#0f1115',
+    backgroundColor: '#0e0e10',
     webPreferences: { preload: path.join(__dirname, 'livechat-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false },
   });
   chat.setMenuBarVisibility(false);
@@ -349,6 +390,7 @@ function createChat() {
 
 // Show the chat when a live stream is playing, chat is switched on and the player is on screen; hide otherwise.
 async function syncChat() {
+  syncTabChat();
   const want = chatWanted() && !!player && !player.isDestroyed() && player.isVisible() && !player.isFullScreen();
   send('player:chatState', { available: !!(current && current.kind === 'live') && mode() !== 'pip', on: chatOn() });
   if (!want) {
@@ -361,8 +403,7 @@ async function syncChat() {
   if (!chat || chat.isDestroyed()) createChat();
   await chatReady;
   if (!chat || chat.isDestroyed()) return;
-  const u = (store.get().twitch.users || {})[current.login] || {};
-  chat.webContents.send('livechat:channel', { login: current.login, id: u.id || null, display: current.display, title: current.title, game: current.game, recap: ai.enabled() });
+  chat.webContents.send('livechat:channel', chatMeta());
   if (!chat.isVisible()) {
     chat.setBounds(cb);
     chat.setOpacity(0);
@@ -375,6 +416,7 @@ async function syncChat() {
 // Signed in or out: the chat panel reconnects as you (or anonymously).
 function chatAuthChanged() {
   if (chat && !chat.isDestroyed()) chat.webContents.send('livechat:authChanged');
+  if (tabChat && !tabChat.isDestroyed()) tabChat.send('livechat:authChanged');
   sendPrefs();
   raids.watch(current && current.kind === 'live' ? current.login : null);
 }
@@ -602,7 +644,7 @@ function create() {
     minimizable: false,
     maximizable: false,
     skipTaskbar: true,
-    backgroundColor: '#0f1115',
+    backgroundColor: '#0e0e10',
     icon: path.join(config.ROOT, 'assets', 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'player-preload.js'),
@@ -632,9 +674,9 @@ function create() {
     wc.on('dom-ready', () => { cleanKeys.delete(wc); applyClean(wc); }); // inserted CSS goes with the page
     wc.once('destroyed', () => cleanKeys.delete(wc));
     wc.setAudioMuted(true); // every stream starts silent; the page unmutes the one on screen
-    wc.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+    wc.setWindowOpenHandler(({ url }) => { links.openInBrowser(url); return { action: 'deny' }; });
     // Links inside the player (channel name, "watch on Twitch") open in the browser instead of replacing the video.
-    wc.on('will-navigate', (e, url) => { if (!/^https:\/\/player\.twitch\.tv\//.test(url)) { e.preventDefault(); shell.openExternal(url); } });
+    wc.on('will-navigate', (e, url) => { if (!/^https:\/\/player\.twitch\.tv\//.test(url)) { e.preventDefault(); links.openInBrowser(url); } });
     wc.on('before-input-event', (e, input) => {
       if (input.type !== 'keyDown') return;
       if (input.key === 'F11') { toggleFullScreen(); e.preventDefault(); }
@@ -698,7 +740,7 @@ function create() {
     if (chat && !chat.isDestroyed()) chat.close();
     if (collapsed) { collapsed = false; main().show(); } // never leave the user with no window
   });
-  player.on('closed', () => { mediaKeys(false); sleepAtEnd = false; raids.watch(null); raids.setSession(null); clearInterval(hoverTimer); hoverTimer = null; hovering = false; clearTimeout(saveTimer); player = null; guest = null; playing = null; current = null; ready = null; onNowPlaying(null); });
+  player.on('closed', () => { setImmediate(syncTabChat); mediaKeys(false); sleepAtEnd = false; raids.watch(null); raids.setSession(null); clearInterval(hoverTimer); hoverTimer = null; hovering = false; clearTimeout(saveTimer); player = null; guest = null; playing = null; current = null; ready = null; onNowPlaying(null); });
 
   ready = new Promise((resolve) => player.webContents.once('did-finish-load', resolve));
   player.loadFile(path.join(config.ROOT, 'src', 'renderer', 'player.html'));
@@ -715,7 +757,7 @@ function attach(getMain) {
   const hide = () => {
     if (collapsed) return; // slid away on purpose: the player stays
     if (alive() && !current) { player.close(); return; } // only holding kept channels: let them go
-    if (!player || !player.isVisible() || mode() !== 'docked') return; // a floating player stays up
+    if (!player || !player.isVisible() || mode() !== 'docked') { syncChat(); return; } // a floating player stays up (chat leaves the Chat tab for it)
     hiddenWithMain = true;
     send('player:pause');
     player.hide();
@@ -724,7 +766,7 @@ function attach(getMain) {
   const show = () => {
     if (collapsed) { collapsed = false; sendEdge(); } // brought back some other way (tray, dock)
     if (!alive()) { syncKeep(); return; }
-    if (!player || !hiddenWithMain) return;
+    if (!player || !hiddenWithMain) { if (!mainAnim) syncChat(); return; } // chat goes back into the Chat tab
     hiddenWithMain = false;
     dock();
     player.showInactive();
@@ -875,6 +917,7 @@ async function capture(which = 'player') {
 }
 
 function contents(which) {
+  if (which === 'tabchat') return tabChat && !tabChat.isDestroyed() ? tabChat : null;
   const w = which === 'chat' ? chat : player;
   return w && !w.isDestroyed() ? w.webContents : null;
 }
@@ -933,4 +976,4 @@ function init(opts) {
   onNowPlaying = opts.onNowPlaying || onNowPlaying;
 }
 
-module.exports = { init, attach, play, close, minimize, syncChat, setCleanPlayer, toggleFullScreen, nowPlaying, capture, bounds, contents, setChat, chatOn, setSize, setMode, mode, setActive, setCollapsed, drag, setLive, toggleKeep, fromStart, catchUp, chatAuthChanged, setAudio, saveVolume, setSleepAtEnd, step, liveMeta, sendPrefs, heart };
+module.exports = { init, attach, play, close, minimize, syncChat, setCleanPlayer, toggleFullScreen, nowPlaying, capture, bounds, contents, setChat, chatOn, setSize, setMode, mode, setActive, setCollapsed, drag, setLive, toggleKeep, fromStart, catchUp, chatAuthChanged, setTabChat, setTabOpen, setAudio, saveVolume, setSleepAtEnd, step, liveMeta, sendPrefs, heart };

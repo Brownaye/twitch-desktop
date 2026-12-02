@@ -50,6 +50,9 @@ const DEFAULT_SETTINGS = {
   ntfyTopic: '',            // set to send alerts to your phone through ntfy (empty = off)
   ntfyServer: 'https://ntfy.sh',
   twitchKeepActive: [],     // channels kept loaded in the player while live
+  discoverAi: false,        // Discover > For you: an AI model chooses the suggestions (needs an OpenRouter key)
+  discoverLang: null,       // Discover: only streams in this language ('' = any; null = the system's until one is chosen)
+  discoverHidden: [],       // channels dismissed from the suggestions
 };
 
 let config = null;
@@ -100,6 +103,7 @@ function load() {
   const r = isObj(raw) ? raw : {};
   const settings = { ...DEFAULT_SETTINGS, ...(isObj(r.settings) ? r.settings : {}) };
   if (!Array.isArray(settings.twitchKeepActive)) settings.twitchKeepActive = [];
+  if (!Array.isArray(settings.discoverHidden)) settings.discoverHidden = [];
   config = { settings, channels: logins(r.channels), favourites: logins(r.favourites), hearts: logins(r.hearts) };
   return config;
 }
@@ -121,9 +125,10 @@ function update(fn) {
 }
 
 // The OpenRouter key and model from Settings. Strings in config.json can be hand-edited, hence the String().
+// With no key in Settings, an OPENROUTER_API_KEY environment variable is used if there is one.
 function openrouter() {
   const s = get().settings;
-  return { key: String(s.openrouterKey || '').trim(), model: String(s.openrouterModel || '').trim() || DEFAULT_SETTINGS.openrouterModel };
+  return { key: String(s.openrouterKey || '').trim() || String(process.env.OPENROUTER_API_KEY || '').trim(), model: String(s.openrouterModel || '').trim() || DEFAULT_SETTINGS.openrouterModel };
 }
 
 // For Settings > About and the setup hints.

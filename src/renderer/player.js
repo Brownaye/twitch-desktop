@@ -275,6 +275,9 @@ pl.on('player:prefs', (p) => {
 function renderAudio() {
   const on = !!prefs.audio && !!active;
   $('b-audio').classList.toggle('on', !!prefs.audio);
+  $('b-audio').setAttribute('aria-checked', prefs.audio ? 'true' : 'false');
+  $('audio-state').textContent = prefs.audio ? 'On' : 'Off';
+  $('b-more').classList.toggle('on', !!prefs.audio); // something in the menu is switched on
   $('audio-card').hidden = !on;
   document.body.classList.toggle('audio', on);
   if (!on || !current) return;
@@ -283,6 +286,7 @@ function renderAudio() {
   $('audio-bg').style.backgroundImage = current.thumb ? `url("${current.thumb.replace(/"/g, '%22')}")` : 'none';
 }
 async function toggleAudio() {
+  $('more-menu').hidden = true;
   prefs.audio = await pl.invoke('player:audio', !prefs.audio);
   if (active) applyQuality(active);
   renderAudio();
@@ -319,8 +323,10 @@ pl.on('player:key', (k) => {
 let sleepAt = 0;
 let sleepEnd = false;
 let fading = false;
+let sleepPick = null;   // the choice in the menu that is running (its chip is lit)
 function setSleep(what) {
-  $('sleep-menu').hidden = true;
+  $('more-menu').hidden = true;
+  sleepPick = what === 'off' ? null : what;
   if (fading && active) js(active, 'window.__tdSleepOff = true'); // any choice during the fade stops the fade
   sleepAt = 0;
   sleepEnd = what === 'end';
@@ -331,7 +337,10 @@ function setSleep(what) {
 }
 function renderSleep() {
   const on = !!sleepAt || sleepEnd;
+  const was = $('b-sleep').classList.contains('on');
   $('b-sleep').classList.toggle('on', on);
+  document.querySelectorAll('[data-sleep]').forEach((b) => { const lit = on && b.dataset.sleep === sleepPick; b.classList.toggle('on', lit); b.setAttribute('aria-pressed', lit ? 'true' : 'false'); });
+  if (on !== was) fitHeader();
   const left = sleepAt ? Math.max(0, sleepAt - Date.now()) : 0;
   $('sleep-left').textContent = sleepEnd ? 'end' : sleepAt ? `${Math.floor(left / 60e3)}:${String(Math.floor((left % 60e3) / 1000)).padStart(2, '0')}` : '';
   $('sleep-end').hidden = !current || current.kind !== 'vod';
@@ -354,7 +363,11 @@ async function sleepNow() {
 }
 pl.on('player:sleepNow', sleepNow);
 setInterval(() => { if (sleepAt && Date.now() >= sleepAt) sleepNow(); else if (sleepAt) renderSleep(); }, 1000);
-$('b-sleep').addEventListener('click', (e) => { e.stopPropagation(); renderSleep(); $('sleep-menu').hidden = !$('sleep-menu').hidden; $('sizes').hidden = true; });
+// The More menu (sleep timer, sound only, next and previous channel, twitch.tv). The countdown chip opens it too.
+function toggleMore(e) { e.stopPropagation(); renderSleep(); $('more-menu').hidden = !$('more-menu').hidden; $('sizes').hidden = true; $('chapters-menu').hidden = true; }
+$('b-more').addEventListener('click', toggleMore);
+$('b-sleep').addEventListener('click', toggleMore);
+for (const [id, dir] of [['b-next', 1], ['b-prev', -1]]) $(id).addEventListener('click', () => { $('more-menu').hidden = true; pl.invoke('player:step', dir); });
 document.querySelectorAll('[data-sleep]').forEach((b) => b.addEventListener('click', () => setSleep(b.dataset.sleep)));
 
 // ---------- chapters (VODs) ----------
@@ -363,6 +376,7 @@ pl.on('player:chapters', ({ key, chapters }) => {
   if (!active || active.key !== key) return;
   chapterList = chapters || [];
   $('b-chapters').hidden = chapterList.length < 2;
+  fitHeader();
 });
 const hms = (s) => { const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h}:${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`; };
 $('b-chapters').addEventListener('click', async (e) => {
@@ -371,13 +385,13 @@ $('b-chapters').addEventListener('click', async (e) => {
   if (!menu.hidden) { menu.hidden = true; return; }
   const t = active ? await js(active, `(() => { const v = document.querySelector('video'); return v ? v.currentTime : 0; })()`) : 0;
   const at = chapterList.reduce((i, c, n) => (c.start <= t ? n : i), 0);
-  menu.innerHTML = '<div class="sizes-title">Chapters</div>' + chapterList.map((c, i) => `<button data-at="${c.start}" class="${i === at ? 'on' : ''}">${c.art ? `<img class="ch-art" src="${c.art}" alt="">` : '<span class="ch-art"></span>'}<span class="nm">${c.game.replace(/</g, '&lt;')}</span><span class="kb">${hms(c.start)}</span></button>`).join('');
+  menu.innerHTML = '<div class="sizes-title">Chapters</div>' + chapterList.map((c, i) => `<button data-at="${c.start}" role="menuitem" class="${i === at ? 'on' : ''}">${c.art ? `<img class="ch-art" src="${c.art}" alt="">` : '<span class="ch-art"></span>'}<span class="nm">${c.game.replace(/</g, '&lt;')}</span><span class="kb">${hms(c.start)}</span></button>`).join('');
   menu.querySelectorAll('[data-at]').forEach((b) => b.addEventListener('click', () => {
     menu.hidden = true;
     if (active) js(active, `(() => { const v = document.querySelector('video'); if (v) v.currentTime = ${Number(b.dataset.at) + 1}; })()`);
   }));
   menu.hidden = false;
-  $('sleep-menu').hidden = true; $('sizes').hidden = true;
+  $('more-menu').hidden = true; $('sizes').hidden = true;
 });
 
 // ---------- following raids ----------
@@ -543,6 +557,7 @@ function toggleGrid() {
   grid = !grid;
   document.body.classList.toggle('grid', grid);
   $('b-grid').classList.toggle('on', grid);
+  $('b-grid').setAttribute('aria-pressed', grid ? 'true' : 'false');
   if (grid) {
     for (const v of views.values()) clearTimeout(v.timer); // tiles stay while multi-view is on
     const n = tiles().length;
@@ -659,6 +674,7 @@ pl.on('player:load', ({ meta }) => {
   $('b-start').hidden = meta.kind !== 'live';
   $('b-chapters').hidden = true; chapterList = []; $('chapters-menu').hidden = true;
   renderSleep();
+  fitHeader();
   if (grid) setTimeout(layoutGrid, 50);
 });
 pl.on('player:toast', (msg) => ptoast(msg));
@@ -700,9 +716,12 @@ function setMode(m) { $('sizes').hidden = true; pl.invoke('player:mode', m); }
 pl.on('player:mode', (m) => {
   mode = m;
   for (const k of ['docked', 'detached', 'pip']) document.body.classList.toggle(k, k === m);
-  $('b-detach').title = m === 'docked' ? 'Detach from the app (D)' : 'Dock beside the app (D)';
-  $('b-pip').title = m === 'pip' ? 'Exit picture in picture (P)' : 'Picture in picture (P)';
+  $('b-detach').title = m === 'docked' ? 'Pop out into its own window (D)' : 'Dock beside the app (D)';
+  $('b-detach-label').textContent = m === 'docked' ? 'Pop out' : 'Dock';
+  $('b-pip').title = m === 'pip' ? 'Leave the mini player (P)' : 'Mini player: small and always on top (P)';
   $('b-pip').classList.toggle('on', m === 'pip');
+  $('b-pip').setAttribute('aria-pressed', m === 'pip' ? 'true' : 'false');
+  fitHeader();
 });
 // The tab on the edge facing the app slides the app away (and back), leaving just the stream.
 let edge = { side: 'right', collapsed: false };
@@ -739,28 +758,45 @@ pl.on('player:chatState', ({ available, on }) => {
   const b = $('b-chat');
   b.hidden = !available;
   b.classList.toggle('on', !!on);
-  b.classList.toggle('off', !on);
-  $('b-chat-label').textContent = on ? 'Chat' : 'Show chat';
-  b.title = on ? 'Hide live chat' : 'Show live chat';
+  b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  b.title = on ? 'Hide the chat under the player' : 'Show chat under the player';
+  fitHeader();
 });
+
+// Labels on the header buttons while there is room for them and the stream's name: all of them (l2), only the
+// stream group's (l1), or none (l0).
+const headerEl = $('header');
+function fitHeader() {
+  for (const level of [2, 1, 0]) {
+    headerEl.classList.toggle('l1', level === 1);
+    headerEl.classList.toggle('l0', level === 0);
+    if ($('h-text').clientWidth >= 190) break;
+  }
+}
+new ResizeObserver(fitHeader).observe(headerEl);
 
 // Size presets. The number keys 1-4 pick one too.
 function setSize(size) {
   $('sizes').hidden = true;
   pl.invoke('player:size', size);
 }
-pl.on('player:sizeState', (size) => document.querySelectorAll('[data-size]').forEach((b) => b.classList.toggle('on', b.dataset.size === size)));
-$('b-size').addEventListener('click', (e) => { e.stopPropagation(); $('sizes').hidden = !$('sizes').hidden; });
+pl.on('player:sizeState', (size) => document.querySelectorAll('[data-size]').forEach((b) => { b.classList.toggle('on', b.dataset.size === size); b.setAttribute('aria-checked', b.dataset.size === size ? 'true' : 'false'); }));
+// Each menu button says whether its menu is open, whichever code path opened or closed it.
+for (const [menu, btn] of [['sizes', 'b-size'], ['more-menu', 'b-more'], ['chapters-menu', 'b-chapters']]) {
+  const sync = () => $(btn).setAttribute('aria-expanded', $(menu).hidden ? 'false' : 'true');
+  new MutationObserver(sync).observe($(menu), { attributes: true, attributeFilter: ['hidden'] });
+}
+$('b-size').addEventListener('click', (e) => { e.stopPropagation(); $('sizes').hidden = !$('sizes').hidden; $('more-menu').hidden = true; $('chapters-menu').hidden = true; });
 document.querySelectorAll('[data-size]').forEach((b) => b.addEventListener('click', () => setSize(b.dataset.size)));
 document.addEventListener('click', (e) => {
   if (!e.target.closest('.sizes-wrap')) $('sizes').hidden = true;
-  if (!e.target.closest('.menu-wrap')) { $('sleep-menu').hidden = true; $('chapters-menu').hidden = true; }
+  if (!e.target.closest('.menu-wrap')) { $('more-menu').hidden = true; $('chapters-menu').hidden = true; }
 });
 const SIZE_KEYS = { 1: 'small', 2: 'medium', 3: 'large', 4: 'max' };
-$('b-ext').addEventListener('click', () => current && current.link && pl.invoke('player:external', current.link));
+$('b-ext').addEventListener('click', () => { $('more-menu').hidden = true; if (current && current.link) pl.invoke('player:external', current.link); });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'F11') { e.preventDefault(); pl.invoke('player:fullscreen'); }
-  if (e.key === 'Escape') { $('sizes').hidden = true; pl.invoke('player:fullscreen', false); }
+  if (e.key === 'Escape') { $('sizes').hidden = true; $('more-menu').hidden = true; $('chapters-menu').hidden = true; pl.invoke('player:fullscreen', false); }
   if (e.ctrlKey || e.altKey || e.metaKey) return;
   if (SIZE_KEYS[e.key]) setSize(SIZE_KEYS[e.key]);
   if (e.key.toLowerCase() === 'p') setMode(mode === 'pip' ? 'unpip' : 'pip');

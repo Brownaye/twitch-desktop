@@ -11,7 +11,7 @@ with chat.
   <sub>Free and open source. <a href="https://github.com/Brownaye/twitch-desktop/releases/latest">Other downloads</a> (portable exe, .deb) · Unofficial, not affiliated with Twitch</sub>
 </p>
 
-![Switching between streams, multi-view, and the Schedule tab](docs/demo.gif)
+![A 40-second tour: playing a stream beside the list, instant switching, multi-view, the Chat and Discover tabs, the sleep timer and the Schedule](docs/demo.gif)
 
 ## What it does
 
@@ -20,12 +20,18 @@ with chat.
   the player for 10 seconds with a "Switch now" button (after a wait, so you don't land on a "starting soon" screen)
 - Continue: resume VODs you stopped partway, or rejoin/catch up on a live stream you left
 - Past broadcasts per channel with saved progress, and everyone's schedule for the next week with reminders
-- A player that docks next to the window, detaches, or shrinks to picture-in-picture, with live chat (7TV,
-  BetterTTV and FrankerFaceZ emotes)
+- Discover: live channels you don't follow yet, suggested from the categories you watch (an AI model can choose
+  them, if you add an OpenRouter key), and the biggest live streams overall or per category, each with a Follow button
+- A player that docks next to the window, pops out into its own window, or shrinks to a mini player
+  (picture-in-picture), with live chat (7TV, BetterTTV and FrankerFaceZ emotes)
+- A Chat tab in the main window: the chat of whatever live stream is playing, so the window can stay up beside
+  the player (while the tab is open the chat panel under the player steps aside)
 - Instant switching between streams, and multi-view for up to 4 at once
 - Hides Twitch's title card and buttons over the video, so all you see is the stream (Settings can turn that off)
-- Sleep timer, audio mode, per-channel volume, VOD chapters, skipping muted parts, following raids
+- Sleep timer, sound-only mode, per-channel volume, VOD chapters, skipping muted parts, following raids
 - Game alerts and optional phone alerts through [ntfy](https://ntfy.sh)
+- Opens twitch.tv links: start it with a channel or video link (`"Twitch Desktop" https://www.twitch.tv/somebody`)
+  and it plays that, also when it's already running
 - Sits in the tray and updates itself
 
 There's no server, account or telemetry behind it. It talks to Twitch, the three emote services, GitHub (update
@@ -35,9 +41,11 @@ checks), and OpenRouter or ntfy only if you set those up.
 
 ![The player docked beside the Live list, with chat underneath](docs/screenshot.png)
 
-![Multi-view: three streams at once, sound on the one you click](docs/multiview.png)
+![Multi-view: four streams at once, sound on the one you click](docs/multiview.png)
 
-![First launch, VODs, Schedule, and Channels with your watch time](docs/tabs.png)
+![Discover, the Chat tab, Continue, VODs, Schedule, and Channels with your watch time](docs/tabs.png)
+
+![The player's buttons, with the More menu open: sleep timer, sound only, next and previous channel](docs/player-menu.png)
 
 ## Install
 
@@ -67,6 +75,8 @@ when you click the notification or next time you quit.
 
 ## First launch
 
+<img src="docs/welcome.png" width="330" align="right" alt="The sign-in screen on first launch">
+
 You can use it without an account: add channels by name on the Channels tab. Signing in is better though. Go to
 Settings (the gear) > Twitch account > **Sign in with Twitch**, and a window opens on Twitch's own activation page
 with the code filled in. Log in if it asks and press Activate. The app never sees your password.
@@ -92,20 +102,21 @@ With the player focused:
 | --- | --- |
 | N / B | next / previous live channel |
 | G | multi-view |
-| D | detach / dock |
-| P | picture-in-picture |
+| D | pop out / dock |
+| P | mini player (picture-in-picture) |
 | 1-4 | player size |
 | F11 | fullscreen (Esc to leave) |
 
-Media keys (play/pause, next, previous) work while the player is open. Audio mode is the headphones button. Twitch
-doesn't allow real audio-only in its embedded player, so it drops to 160p and hides the picture, which is about a
-thirtieth of the data of 1080p.
+Media keys (play/pause, next, previous) work while the player is open. Sound only is in the player's More menu
+(the three dots), next to the sleep timer. Twitch doesn't allow real audio-only in its embedded player, so it drops
+to 160p and hides the picture, which is about a thirtieth of the data of 1080p.
 
 ## Chat recap (optional)
 
 The "What's going on?" button under chat gives you a one-line summary of the last 5 minutes, which is handy when
 you join partway through. It uses [OpenRouter](https://openrouter.ai) with your own API key: turn it on in
-Settings and paste the key (you can pick the model there too). A few dollars of credit goes a long way. Only the
+Settings and paste the key (you can pick the model there too). If you leave the key empty and have an
+`OPENROUTER_API_KEY` environment variable set, that one is used. A few dollars of credit goes a long way. Only the
 recent chat of the channel you're watching is sent, and only when you press the button.
 
 ## Hearts and "starting soon" screens
@@ -159,11 +170,11 @@ your own, register an app at [dev.twitch.tv/console](https://dev.twitch.tv/conso
 `http://localhost` and Client Type **Public** (no secret needed), then set `TWITCH_CLIENT_ID` in your environment.
 
 Some flags that help when testing (`npm start -- <flags>`): `--data-dir=<path>` (or `TD_DATA_DIR`) for a separate
-profile, `--view=live|continue|vods|channels|settings` to open on a tab, `--screenshot=<file>` with
+profile, `--view=live|continue|vods|schedule|channels|discover|chat|settings` to open on a tab, `--screenshot=<file>` with
 `--shot-delay=<ms>`, and `--shot=`, `--click=` and `--eval=` for scripted checks (see `devHooks` in
 `src/main/main.js`).
 
-It's plain JavaScript on Electron 33 with no bundler or framework. If you add an IPC channel, it has to be listed
+It's plain JavaScript on Electron 44 with no bundler or framework. If you add an IPC channel, it has to be listed
 in the matching preload script or it gets blocked. The player controls work by finding Twitch's player object in
 the embed's React tree (`CORE` in `src/renderer/player.js`), so if Twitch changes its embed, that's usually what breaks.
 

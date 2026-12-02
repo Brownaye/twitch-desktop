@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src * data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
   <title>Twitch Desktop</title>
+  <link rel="stylesheet" href="tokens.css" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -31,14 +32,22 @@
     </div>
 
     <nav class="tabs" id="tabs" role="tablist" aria-label="Sections">
-      <button class="tab" role="tab" data-tab="live">Live <span class="tab-count" id="count-live"></span></button>
-      <button class="tab" role="tab" data-tab="continue">Continue <span class="tab-count" id="count-continue"></span></button>
-      <button class="tab" role="tab" data-tab="vods">VODs</button>
-      <button class="tab" role="tab" data-tab="schedule">Schedule</button>
-      <button class="tab" role="tab" data-tab="channels">Channels</button>
+      <button class="tab" role="tab" id="tab-live" aria-controls="view" data-tab="live">Live <span class="tab-count" id="count-live"></span></button>
+      <button class="tab" role="tab" id="tab-continue" aria-controls="view" data-tab="continue">Continue <span class="tab-count" id="count-continue"></span></button>
+      <button class="tab" role="tab" id="tab-vods" aria-controls="view" data-tab="vods">VODs</button>
+      <button class="tab" role="tab" id="tab-schedule" aria-controls="view" data-tab="schedule">Schedule</button>
+      <button class="tab" role="tab" id="tab-channels" aria-controls="view" data-tab="channels">Channels</button>
+      <button class="tab" role="tab" id="tab-discover" aria-controls="view" data-tab="discover">Discover</button>
+      <button class="tab" role="tab" id="tab-chat" aria-controls="view-chat" data-tab="chat">Chat</button>
     </nav>
 
-    <main class="view" id="view"></main>
+    <main class="view" id="view" role="tabpanel" aria-labelledby="tab-live"></main>
+
+    <!-- Chat tab: the live chat of whatever is playing (the chat page in a <webview>, made the first time it is
+         needed). Kept in the page while another tab shows, so chat carries on where it was. -->
+    <section class="chat-view off" id="view-chat" role="tabpanel" aria-labelledby="tab-chat">
+      <div class="empty" id="chat-empty" hidden></div>
+    </section>
 
     <!-- Settings (a view of its own, opened from the gear) -->
     <section class="view settings" id="view-settings" hidden aria-label="Settings">
@@ -86,9 +95,11 @@
       </div>
 
       <div class="panel">
-        <h3>AI chat recap (optional)</h3>
+        <h3>AI (optional)</h3>
         <p class="muted small">A "What's going on?" button in live chat that sums up the last few minutes of chat in one line, using an AI model on OpenRouter. Chat is only sent when you press it. Get a key at <a href="https://openrouter.ai/keys">openrouter.ai/keys</a>.</p>
         <label class="setting"><input type="checkbox" data-setting="chatRecap" /> Show the "What's going on?" chat recap</label>
+        <label class="setting"><input type="checkbox" data-setting="discoverAi" /> Let AI choose the "For you" suggestions in Discover</label>
+        <p class="muted small">With this on, opening Discover sends the model the names, categories and stream titles of the channels you watch most, and a list of live streams to choose from. Off, the suggestions are simply the biggest streams in your categories.</p>
         <label class="setting col">OpenRouter API key
           <span class="input-with-btn">
             <input type="password" id="ai-key" data-setting-text="openrouterKey" placeholder="sk-or-..." autocomplete="off" spellcheck="false" />

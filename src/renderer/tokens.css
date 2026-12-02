@@ -1,0 +1,25 @@
+/* The one palette for all three pages: the main window (styles.css), the player (player.css) and live chat
+   (livechat.css). Each page links this file first; a colour used in more than one place belongs here. */
+:root {
+  /* surfaces, darkest first */
+  --bg: #0e0e10;
+  --bg-2: #18181b;
+  --bg-3: #26262c;
+  --panel: #1f1f23;
+  --line: #2f2f35;
+  /* text */
+  --text: #efeff1;
+  --muted: #adadb8;
+  /* Twitch purple: fills and selected state; -2 is the lilac for text and icons on dark; -3 is paler still */
+  --accent: #9146ff;
+  --accent-2: #bf94ff;
+  --accent-3: #d9c6ff;
+  /* meaning */
+  --live: #e91916;
+  --heart: #ff5c8a;
+  --danger: #ef4444;
+  --ok: #22c55e;
+  --warn: #f59e0b;
+  --radius: 12px;
+  --font: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+}

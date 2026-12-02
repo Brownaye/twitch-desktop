@@ -156,4 +156,4 @@ async function lookupUsers(logins) {
   return out.map((u) => ({ login: u.login.toLowerCase(), id: u.id, display: u.display_name, avatar: u.profile_image_url }));
 }
 
-module.exports = { helix, helixRaw, parseLogins, parseVodDuration, check, lookupUsers, chunk };
+module.exports = { helix, helixRaw, parseLogins, parseVodDuration, check, lookupUsers, chunk, thumb };

@@ -7,6 +7,8 @@ const INVOKE = new Set([
   'channels:add', 'channels:remove', 'channels:favourite', 'channels:heart', 'hearts:test','follows:sync', 'schedule:get', 'schedule:remind', 'stats:get', 'ntfy:test',
   'auth:status', 'auth:signIn', 'auth:cancel', 'auth:signOut',
   'twitch:vods', 'twitch:play', 'twitch:watched', 'twitch:nowPlaying', 'twitch:keep', 'twitch:fromStart', 'twitch:continue', 'twitch:catchUp', 'twitch:forget',
+  'chat:tab',
+  'discover:suggest', 'discover:top', 'discover:games', 'discover:hide',
   'open:external', 'open:data',
   'window:minimize', 'window:hide', 'window:quit', 'window:pin',
 ]);

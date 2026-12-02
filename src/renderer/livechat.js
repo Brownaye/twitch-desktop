@@ -24,6 +24,8 @@ let rate = [];              // timestamps of recent messages, for msgs/min
 let me = null;              // { login, display, token } when signed in
 let myTags = {};            // our USERSTATE in the joined channel: colour, badges, display name
 let extra = {};             // 7TV / BTTV / FFZ emotes for this channel: { name: url }
+// ?tab=1: this copy is the Chat tab in the main window rather than the panel under the player.
+if (new URLSearchParams(location.search).has('tab')) document.body.classList.add('in-tab');
 const authReady = lc.invoke('livechat:auth').then((a) => { me = a; renderCompose(); }).catch(() => {});
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -325,7 +327,26 @@ function loadEmotes(c, tries) {
   }).catch(() => {});
 }
 
+// Nothing live is playing any more (the Chat tab's copy outlives the player): leave the channel and clear up.
+function leave() {
+  if (!channel) return;
+  channel = null;
+  if (joined && ws && ws.readyState === 1) ws.send(`PART #${joined}`);
+  joined = null;
+  msgsEl.innerHTML = '';
+  buffer = [];
+  history = [];
+  rate = [];
+  extra = {};
+  myTags = {};
+  toggleRecap(false);
+  $('below').hidden = true;
+  $('h-name').textContent = 'Chat';
+  setState('');
+}
+
 lc.on('livechat:channel', (c) => {
+  if (!c) { leave(); return; }
   const same = channel && channel.login === c.login;
   channel = c;
   $('h-name').textContent = c.display;

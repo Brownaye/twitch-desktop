@@ -667,6 +667,151 @@ function renderChannels(view) {
   bindRowButtons(view);
 }
 
+// ---------- Discover: live channels you do not follow yet ----------
+// "For you" is drawn from the categories you watch (an AI model chooses, if turned on); "Top live" is Twitch's
+// biggest live streams, for everything or one category. Follow adds the channel to this app.
+const D = { mode: 'foryou', sug: null, sugLoading: false, sugError: null, top: null, topLoading: false, topError: null, games: null, gameId: '', lang: null, adding: new Set() };
+
+async function loadSuggestions(refresh = false) {
+  if (D.sugLoading || !signedIn()) return;
+  D.sugLoading = true; D.sugError = null;
+  drawDiscover();
+  const r = await ask('discover:suggest', { refresh });
+  D.sugLoading = false;
+  if (r && r.ok) { D.sug = r; D.lang = r.lang; } else D.sugError = friendly((r && r.error) || 'Could not load suggestions.');
+  drawDiscover();
+}
+
+async function loadTop(more = false) {
+  if (D.topLoading || !signedIn()) return;
+  D.topLoading = true; D.topError = null;
+  if (!more) D.top = null;
+  drawDiscover();
+  const r = await ask('discover:top', { gameId: D.gameId, after: more && D.top ? D.top.cursor : '' });
+  D.topLoading = false;
+  if (r && r.ok) {
+    const have = more && D.top ? D.top.streams : [];
+    const seen = new Set(have.map((c) => c.login));
+    // Twitch hands out a cursor even on the last page; a short page means there is no more.
+    D.top = { streams: [...have, ...r.streams.filter((c) => !seen.has(c.login))], cursor: r.streams.length >= 40 ? r.cursor : null };
+    D.lang = r.lang;
+  } else D.topError = friendly((r && r.error) || 'Could not load live streams.');
+  drawDiscover();
+}
+
+async function loadGames() {
+  const r = await ask('discover:games');
+  if (r && r.ok) { D.games = r; drawDiscover(); }
+}
+
+function loadDiscover() {
+  if (D.mode === 'foryou') { if (!D.sug) loadSuggestions(); } else {
+    if (!D.top) loadTop();
+    if (!D.games) loadGames();
+  }
+}
+const drawDiscover = () => { if (S.tab === 'discover' && !S.settingsOpen) render(); };
+
+function discRowHtml(c, { why = '', rank = 0 } = {}) {
+  const since = Date.parse(c.startedAt) || Date.now();
+  const playing = S.nowPlaying === `live:${c.login}`;
+  const followed = S.following.includes(c.login);
+  const extras = [c.game, c.language && c.language !== (D.lang || 'en') ? LANGS[c.language] || c.language.toUpperCase() : '', c.mature ? '18+' : ''].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join('');
+  const tags = (c.tags || []).filter((t) => !TAG_NOISE.test(t) && !Object.values(LANGS).includes(t)).slice(0, 3).map((t) => `<span class="tw-tag">${esc(t)}</span>`).join('');
+  const follow = followed
+    ? `<span class="disc-following" title="In your channels">${icon('check')}Following</span>`
+    : `<button class="btn tiny disc-follow" data-follow="${esc(c.login)}" ${D.adding.has(c.login) ? 'disabled' : ''} title="Add ${esc(c.display)} to your channels in this app">${icon('plus')}Follow</button>`;
+  return `<div class="tw live disc ${playing ? 'playing' : ''}" data-disc="${esc(c.login)}" title="Watch ${esc(c.display)}" role="button" tabindex="0" aria-label="Watch ${esc(c.display)} live">
+    <div class="tw-thumb">${c.thumb ? `<img src="${esc(c.thumb)}" alt="" loading="lazy" data-drop>` : ''}${rank ? `<span class="tw-badge rank">#${rank}</span>` : '<span class="tw-badge">LIVE</span>'}${playing ? eqHtml() : `<span class="tw-hoverplay">${icon('play')}</span>`}<button class="tw-ext" data-ext="${esc(c.url)}" title="Open on twitch.tv (to follow there too)" aria-label="Open ${esc(c.display)} on twitch.tv">${icon('external')}</button><span class="tw-viewers" title="Viewers">${icon('eye')}${fmtNum(c.viewers)}</span></div>
+    <div class="tw-info">
+      <div class="tw-head">${avatarHtml(c, 'tw-av')}<span class="tw-name">${esc(c.display)}</span><span class="tw-up" data-since="${since}">${fmtSpan(Date.now() - since)}</span>${follow}${why && !followed ? `<button class="chan-rm disc-hide" data-dhide="${esc(c.login)}" title="Not interested: do not suggest ${esc(c.display)} again" aria-label="Do not suggest ${esc(c.display)} again">${icon('x')}</button>` : ''}</div>
+      <div class="tw-title">${esc(c.title || '(no title)')}</div>
+      <div class="tw-sub">${extras}${tags}</div>
+      ${why ? `<div class="disc-why">${esc(why)}</div>` : ''}
+    </div>
+  </div>`;
+}
+
+function renderDiscover(view) {
+  if (!signedIn()) { renderWelcome(view); return; }
+  const langOpts = [['', 'Any language'], ...Object.entries(LANGS)].map(([v, l]) => `<option value="${esc(v)}" ${(D.lang || '') === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  const busy = D.mode === 'foryou' ? D.sugLoading : D.topLoading;
+  const head = `<div class="tw-tabs" role="tablist" aria-label="Discover">
+      <button class="tw-tab ${D.mode === 'foryou' ? 'on' : ''}" data-dmode="foryou" role="tab" aria-selected="${D.mode === 'foryou'}">For you</button>
+      <button class="tw-tab ${D.mode === 'top' ? 'on' : ''}" data-dmode="top" role="tab" aria-selected="${D.mode === 'top'}">Top live</button>
+    </div>
+    <div class="vod-top">
+      <select id="disc-lang" aria-label="Stream language">${langOpts}</select>
+      ${D.mode === 'foryou' ? `<label class="vod-toggle" title="${esc(D.sug && !D.sug.aiReady ? 'Needs an OpenRouter key (Settings > AI)' : 'An AI model reads the titles and tags and chooses what fits what you watch')}"><input type="checkbox" id="disc-ai" ${S.settings.discoverAi ? 'checked' : ''}> AI picks</label>` : ''}
+      <button class="btn ghost vod-refresh ${busy ? 'spin' : ''}" id="disc-refresh" title="${D.mode === 'foryou' ? 'New suggestions' : 'Check Twitch again'}" aria-label="Refresh">${icon('refresh')}</button>
+    </div>`;
+  let body;
+  if (S.settings.paused) body = '<div class="empty"><strong>Checking is paused.</strong><br>Resume it (power button, top right) to look for channels.</div>';
+  else if (D.mode === 'foryou') {
+    const s = D.sug;
+    if (!s && D.sugError) body = `<div class="empty"><strong>Could not load suggestions.</strong><br><span class="muted small">${esc(D.sugError)}</span></div>`;
+    else if (!s) body = `<div class="empty"><strong>Finding channels for you...</strong>${S.settings.discoverAi ? '<br><span class="muted small">The AI is reading through what is live. This takes a few seconds.</span>' : ''}</div>`;
+    else {
+      const picks = s.picks.filter((c) => !D.hidden || !D.hidden.has(c.login));
+      const note = s.basis.length ? `<div class="disc-note muted small">${s.ai ? 'Chosen by AI from' : 'The biggest streams in'} what you watch: ${esc(s.basis.join(', '))}.${S.settings.discoverAi && !s.ai ? (s.aiReady ? ' The AI did not answer this time.' : ' AI picks need an OpenRouter key (Settings).') : ''}</div>` : '';
+      body = note + (picks.map((c) => discRowHtml(c, { why: c.why })).join('')
+        || `<div class="empty"><strong>${esc(s.empty || 'Nothing new to suggest right now.')}</strong><br><span class="muted small">Try another language, or have a look at Top live.</span></div>`);
+    }
+  } else {
+    const g = D.games;
+    const chip = (x, mine) => `<button class="chip ${D.gameId === x.id ? 'on' : ''} ${mine ? 'mine' : ''}" data-game="${esc(x.id)}">${esc(x.name)}</button>`;
+    const chips = `<div class="chips"><button class="chip ${!D.gameId ? 'on' : ''}" data-game="">Everything</button>${g ? g.mine.map((x) => chip(x, true)).join('') + g.top.slice(0, D.chipsOpen ? 99 : Math.max(0, 9 - g.mine.length)).map((x) => chip(x, false)).join('') : ''}${g ? `<button class="chip more" id="chips-more">${D.chipsOpen ? 'Fewer' : 'More...'}</button>` : ''}</div>`;
+    const t = D.top;
+    let list;
+    if (!t && D.topError) list = `<div class="empty"><strong>Could not load live streams.</strong><br><span class="muted small">${esc(D.topError)}</span></div>`;
+    else if (!t) list = '<div class="empty"><strong>Loading the biggest live streams...</strong></div>';
+    else if (!t.streams.length) list = '<div class="empty"><strong>Nobody is live here in this language.</strong></div>';
+    else list = t.streams.map((c, i) => discRowHtml(c, { rank: i + 1 })).join('') + (t.cursor ? `<button class="btn ghost vod-more" id="disc-more" ${D.topLoading ? 'disabled' : ''}>${D.topLoading ? 'Loading...' : 'Show more'}</button>` : '');
+    body = chips + list;
+  }
+  view.innerHTML = head + body;
+
+  view.querySelectorAll('[data-dmode]').forEach((b) => b.addEventListener('click', () => { D.mode = b.dataset.dmode; $('#view').scrollTop = 0; render(); loadDiscover(); }));
+  $('#disc-lang').addEventListener('change', async (e) => {
+    const r = await ask('settings:update', { discoverLang: e.target.value });
+    if (!r) return;
+    S.settings = r; D.lang = e.target.value; D.sug = null; D.top = null;
+    render(); loadDiscover();
+  });
+  const aiBox = $('#disc-ai');
+  if (aiBox) aiBox.addEventListener('change', async () => {
+    const r = await ask('settings:update', { discoverAi: aiBox.checked });
+    if (!r) return;
+    S.settings = r; D.sug = null;
+    loadSuggestions(true);
+  });
+  $('#disc-refresh').addEventListener('click', () => (D.mode === 'foryou' ? loadSuggestions(true) : loadTop()));
+  const more = $('#disc-more');
+  if (more) more.addEventListener('click', () => loadTop(true));
+  const chipsMore = $('#chips-more');
+  if (chipsMore) chipsMore.addEventListener('click', () => { D.chipsOpen = !D.chipsOpen; render(); });
+  view.querySelectorAll('[data-game]').forEach((b) => b.addEventListener('click', () => { D.gameId = b.dataset.game; $('#view').scrollTop = 0; loadTop(); }));
+
+  const find = (login) => [...((D.sug && D.sug.picks) || []), ...((D.top && D.top.streams) || [])].find((c) => c.login === login);
+  view.querySelectorAll('.disc').forEach((el) => el.addEventListener('click', (e) => { if (!e.target.closest('button')) playLive(find(el.dataset.disc)); }));
+  view.querySelectorAll('.tw-ext').forEach((b) => b.addEventListener('click', () => open(b.dataset.ext)));
+  view.querySelectorAll('[data-follow]').forEach((b) => b.addEventListener('click', async () => {
+    const login = b.dataset.follow, c = find(login);
+    D.adding.add(login); b.disabled = true;
+    const r = await ask('channels:add', login);
+    D.adding.delete(login);
+    if (r && r.ok) snack(`${c ? c.display : login} is in your channels now. To follow on Twitch as well, open their page.`);
+    else { if (r) fail(r, 'Could not add that channel'); render(); }
+  }));
+  view.querySelectorAll('[data-dhide]').forEach((b) => b.addEventListener('click', async () => {
+    const login = b.dataset.dhide;
+    if (!(await ask('discover:hide', login))) return;
+    D.hidden = (D.hidden || new Set()).add(login);
+    render();
+    snack(`${login} will not be suggested again`);
+  }));
+}
+
 // ---------- Twitch account ----------
 function renderAccount() {
   const a = S.auth;
@@ -710,7 +855,7 @@ function renderSettings() {
   document.querySelectorAll('[data-setting-num]').forEach((el) => { if (document.activeElement !== el) el.value = S.settings[el.dataset.settingNum] == null ? '' : S.settings[el.dataset.settingNum]; });
   document.querySelectorAll('[data-setting-text]').forEach((el) => { if (document.activeElement !== el) el.value = S.settings[el.dataset.settingText] || ''; });
   $('#ai-model').placeholder = `Default: ${S.setup.openrouterModel}`;
-  $('#ai-hint').hidden = !S.settings.chatRecap || !!String(S.settings.openrouterKey || '').trim();
+  $('#ai-hint').hidden = !S.settings.chatRecap || !!String(S.settings.openrouterKey || '').trim() || !!S.setup.openrouter;
   $('#about-version').textContent = `Version ${S.setup.version}`;
   renderLog();
 }
@@ -762,11 +907,42 @@ function render() {
   });
   renderChrome();
   renderCounts();
+  const chat = !S.settingsOpen && S.tab === 'chat';
+  $('#view').hidden = S.settingsOpen || chat;
+  renderChat(chat);
   if (S.settingsOpen) { renderSettings(); return; }
+  if (chat) return;
   const view = $('#view');
+  view.setAttribute('aria-labelledby', `tab-${S.tab}`);
   const scroll = view.scrollTop;
-  ({ live: renderLive, continue: renderContinue, vods: renderVods, schedule: renderSchedule, channels: renderChannels })[S.tab](view);
+  ({ live: renderLive, continue: renderContinue, vods: renderVods, schedule: renderSchedule, channels: renderChannels, discover: renderDiscover })[S.tab](view);
   view.scrollTop = scroll;
+}
+
+// The Chat tab: the live chat of whatever is playing. The chat itself is the same page as the panel under the
+// player, in a <webview>; the main process moves chat between the two (player.js) when told the tab is showing.
+let chatTabOn = false;
+function renderChat(on) {
+  $('#view-chat').classList.toggle('off', !on);
+  if (on !== chatTabOn) { chatTabOn = on; ask('chat:tab', on); }
+  if (!on) return;
+  const key = S.nowPlaying;
+  const live = typeof key === 'string' && key.startsWith('live:');
+  const empty = $('#chat-empty');
+  empty.hidden = live;
+  if (!live) {
+    empty.innerHTML = key
+      ? '<strong>Chat is for live streams.</strong><br><span class="muted small">You are watching a past broadcast. Play a live stream and its chat shows here.</span>'
+      : '<strong>Nothing is playing.</strong><br><span class="muted small">Play a live stream and its chat shows here, so this window can stay up beside the player.</span>';
+  }
+  let wv = $('#chat-wv');
+  if (!wv && live) {
+    wv = document.createElement('webview');
+    wv.id = 'chat-wv';
+    wv.setAttribute('src', new URL('livechat.html?tab=1', location.href).href);
+    $('#view-chat').appendChild(wv);
+  }
+  if (wv) wv.classList.toggle('off', !live);
 }
 
 function setTab(tab) {
@@ -778,6 +954,7 @@ function setTab(tab) {
   if (tab === 'continue') loadContinue();
   if (tab === 'schedule') loadSchedule();
   if (tab === 'channels' && signedIn()) loadStats();
+  if (tab === 'discover') loadDiscover();
 }
 
 function tickUptimes() {
@@ -821,7 +998,7 @@ async function togglePower() {
 function wireEvents() {
   tw.on('ui:view', (v) => {
     if (v === 'settings') { S.settingsOpen = true; render(); return; }
-    if (['live', 'continue', 'vods', 'schedule', 'channels'].includes(v)) setTab(v);
+    if (['live', 'continue', 'vods', 'schedule', 'channels', 'discover', 'chat'].includes(v)) setTab(v);
   });
   tw.on('twitch:nowPlaying', (key) => {
     setTimeout(loadContinue, 1500); // what was just left may now be in Continue (even when the row already shows the new one)
@@ -857,6 +1034,7 @@ function wireEvents() {
     if (!was && signedIn()) {
       // Freshly signed in: fetch what the signed-out tabs skipped.
       S.vods = null; S.vodsError = null; S.sched = null; S.stats = null;
+      if (S.tab === 'discover') loadDiscover();
       if (S.tab === 'vods') loadVods();
       if (S.tab === 'schedule') loadSchedule();
       loadContinue();
