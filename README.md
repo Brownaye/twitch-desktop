@@ -15,27 +15,38 @@ with chat.
 
 ## What it does
 
-- Live list of the channels you follow, favourites first, with toasts when a favourite goes live
-- Hearts: give a channel a heart and, when it goes live while you're watching something else, a card slides into
-  the player for 10 seconds with a "Switch now" button (after a wait, so you don't land on a "starting soon" screen)
-- Continue: resume VODs you stopped partway, or rejoin/catch up on a live stream you left
-- Past broadcasts per channel with saved progress, and everyone's schedule for the next week with reminders
-- Discover: live channels you don't follow yet, suggested from the categories you watch (an AI model can choose
-  them, if you add an OpenRouter key), and the biggest live streams overall or per category, each with a Follow button
-- A player that docks next to the window, pops out into its own window, or shrinks to a mini player
-  (picture-in-picture), with live chat (7TV, BetterTTV and FrankerFaceZ emotes)
-- A Chat tab in the main window: the chat of whatever live stream is playing, so the window can stay up beside
-  the player (while the tab is open the chat panel under the player steps aside)
-- Instant switching between streams, and multi-view for up to 4 at once
-- Hides Twitch's title card and buttons over the video, so all you see is the stream (Settings can turn that off)
-- Sleep timer, sound-only mode, per-channel volume, VOD chapters, skipping muted parts, following raids
-- Game alerts and optional phone alerts through [ntfy](https://ntfy.sh)
-- Opens twitch.tv links: start it with a channel or video link (`"Twitch Desktop" https://www.twitch.tv/somebody`)
-  and it plays that, also when it's already running
-- Sits in the tray and updates itself
+**Watch**
 
-There's no server, account or telemetry behind it. It talks to Twitch, the three emote services, GitHub (update
-checks), and OpenRouter or ntfy only if you set those up.
+- 📺 **Live list.** See who's live right now, favourites first.
+- ▶️ **Player with chat.** Streams play beside the list, with chat underneath (7TV, BetterTTV and FrankerFaceZ emotes).
+- ⚡ **Instant switching.** Streams you opened recently stay loaded, so going back takes no time.
+- 🔲 **Multi-view.** Watch up to 4 streams at once. Click one for sound.
+- 🪟 **Your layout.** Dock the player, pop it out, shrink it to a mini player, or go fullscreen.
+- 🧹 **Clean video.** Twitch's title card and buttons are hidden, so you only see the stream.
+
+**Keep up**
+
+- 🔔 **Alerts.** Get a notification when a favourite goes live, or when anyone starts a game you care about.
+- ❤️ **Hearts.** Give a channel a heart. When it goes live while you're watching something else, a "Switch now" card pops up.
+- ⏯️ **Continue.** Pick up a past broadcast where you stopped, or rejoin a stream you left.
+- 🎞️ **Past broadcasts.** Every channel's VODs, with your progress saved.
+- 📅 **Schedule.** The week ahead for everyone you follow, with reminders.
+- 🔍 **Discover.** Find live channels you don't follow yet, based on what you watch.
+
+**Nice extras**
+
+- 💬 **Chat tab.** Keep chat open in the main window while you watch.
+- 😴 **Sleep timer.** Stop playback after 15 minutes to 1.5 hours.
+- 🎧 **Sound only.** Listen without the picture and use far less data.
+- ⏭️ **Smart VODs.** Jump between chapters and skip muted parts.
+- 🚀 **Follows raids.** When a channel raids, you go with it.
+- 📱 **Phone alerts.** Optional, through [ntfy](https://ntfy.sh).
+- 🔗 **Opens Twitch links.** Start the app with a twitch.tv link and it plays it:
+  `"Twitch Desktop" https://www.twitch.tv/somebody`
+- 🔄 **Updates itself** and sits quietly in the tray.
+
+🔒 **Private by design.** No server, no account, no tracking. The app only talks to Twitch, the three emote
+services and GitHub (for updates). OpenRouter and ntfy are used only if you set them up.
 
 ## Screenshots
 
