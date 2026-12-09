@@ -59,6 +59,8 @@ let liveLogins = new Set(); // channels live right now (from the Twitch source s
 let dragging = false;     // the docked player and the app are being dragged together
 let dragTimer = null;     // where the app was before it was slid away
 let settleUntil = 0;      // Linux: window geometry is still changing after a fullscreen switch until this time
+let resizing = false;     // the user is dragging an edge or corner of the player
+let stable = null;        // the player's bounds before that drag began
 
 const mode = () => (MODES.includes(config.get().settings.playerMode) ? config.get().settings.playerMode : 'docked');
 const alive = () => !!player && !player.isDestroyed();
@@ -81,6 +83,29 @@ function floatBounds(base, width) {
   let w = Math.max(MIN_WIDTH, width || base.width);
   w = Math.round(Math.min(w, wa.width, ((wa.height - below - HEADER) * 16) / 9));
   return onScreen({ x: base.x, y: base.y, width: w, height: Math.round((w * 9) / 16) + HEADER });
+}
+
+// Fit what a drag on an edge or corner left behind (`to`, any shape) to the video's shape. The side that was not
+// dragged stays where it is, so the dragged one ends up at the pointer. A corner follows whichever way it was
+// pulled furthest. `from` is the window before the drag; `hold` is the side that stays put when only the top or
+// bottom was dragged ('left' or 'right'); `max` is the room there is.
+function fitResize(from, to, hold, max) {
+  const moved = (a, b) => Math.abs(a - b) > 2;
+  const left = moved(from.x, to.x), right = moved(from.x + from.width, to.x + to.width);
+  const top = moved(from.y, to.y), bottom = moved(from.y + from.height, to.y + to.height);
+  const across = left || right, down = top || bottom;
+  const byHeight = ((to.height - HEADER) * 16) / 9;
+  let w = to.width;
+  if (down && (!across || Math.abs(byHeight - from.width) > Math.abs(to.width - from.width))) w = byHeight;
+  w = Math.round(Math.max(MIN_WIDTH, Math.min(w, max.width, ((max.height - HEADER) * 16) / 9)));
+  const h = Math.round((w * 9) / 16) + HEADER;
+  const keepRight = across ? left && !right : hold === 'right';
+  return {
+    x: keepRight ? to.x + to.width - w : to.x,
+    y: top && !bottom ? to.y + to.height - h : to.y,
+    width: w,
+    height: h,
+  };
 }
 
 // PiP: where it was left, else the bottom-right corner of the main window's screen. Pure 16:9, no header.
@@ -697,22 +722,48 @@ function create() {
     setImmediate(() => { if (!win.isDestroyed()) win.destroy(); });
   });
 
-  // Width is the user's to change (drag an edge); height always follows 16:9 (PiP: the OS keeps the ratio).
+  // The size is the user's to change (drag an edge or a corner). The player keeps the video's shape, and the edge
+  // or corner that was dragged stays where it was let go (PiP: the OS keeps the ratio).
+  stable = null;
+  resizing = false;
+  const note = () => { if (!resizing && alive() && !player.isFullScreen()) stable = player.getBounds(); };
   const resized = () => {
+    resizing = false;
     if (!alive() || docking || animating || dragging || player.isFullScreen()) return;
     const m = mode();
     const b = player.getBounds();
-    if (m === 'docked') {
-      config.update((cfg) => { cfg.settings.playerWidth = b.width; cfg.settings.playerSize = 'custom'; });
-      send('player:sizeState', 'custom');
-    } else if (m === 'detached') {
-      const h = Math.round((b.width * 9) / 16) + HEADER;
-      if (Math.abs(b.height - h) > 1) { docking = true; player.setBounds({ ...b, height: h }); setTimeout(() => { docking = false; }, 50); }
+    if (m === 'docked' || m === 'detached') {
+      const wa = workArea(b);
+      const fit = fitResize(stable || b, b, m === 'docked' ? side : 'left', wa);
+      docking = true;
+      player.setBounds(m === 'detached' ? onScreen(fit) : fit);
+      if (m === 'docked') {
+        config.update((cfg) => { cfg.settings.playerWidth = fit.width; cfg.settings.playerSize = 'custom'; });
+        // The app goes to wherever the player was left, so the two stay side by side (as far as the screen lets it).
+        const mb = collapsed && mainHome ? mainHome : main().getBounds();
+        const to = {
+          x: Math.max(wa.x, Math.min(side === 'right' ? fit.x + fit.width + GAP : fit.x - GAP - mb.width, wa.x + wa.width - mb.width)),
+          y: Math.max(wa.y, Math.min(fit.y, wa.y + wa.height - mb.height)),
+          width: mb.width,
+          height: mb.height,
+        };
+        if (Math.abs(to.x - mb.x) > 1 || Math.abs(to.y - mb.y) > 1) {
+          main().setBounds(to);
+          if (collapsed && mainHome) mainHome = to;
+        }
+      }
       send('player:sizeState', 'custom');
     }
     saveFloat();
     dock();
+    stable = player.getBounds();
   };
+  player.on('show', note);
+  player.on('move', note);
+  if (process.platform !== 'linux') {
+    player.on('will-resize', () => { resizing = true; }); // only a drag by the user gets here
+    player.on('resize', note);
+  }
   if (process.platform === 'linux') {
     // 'resized' (once, when a drag ends) only exists on Windows and macOS. Linux gets a 'resize' for every step,
     // including the ones this code makes (docking, animating, going fullscreen and back): those are skipped, and
@@ -721,7 +772,8 @@ function create() {
     player.on('resize', () => {
       clearTimeout(resizeTimer);
       resizeTimer = null;
-      if (docking || animating || dragging || player.isFullScreen() || Date.now() < settleUntil) return;
+      if (docking || animating || dragging || player.isFullScreen() || Date.now() < settleUntil) return note();
+      resizing = true;
       resizeTimer = setTimeout(resized, 150);
     });
   } else player.on('resized', resized);
