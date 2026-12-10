@@ -10,7 +10,7 @@
 // The main window's Chat tab holds the same chat page in a <webview>: while that tab is on screen the chat is there
 // and the panel under the player stays away, so the player can use the whole height.
 const path = require('path');
-const { BrowserWindow, screen, webContents, globalShortcut, systemPreferences } = require('electron');
+const { app, BrowserWindow, screen, webContents, globalShortcut, systemPreferences } = require('electron');
 const store = require('./store');
 const raids = require('./raids');
 const config = require('./config');
@@ -41,6 +41,7 @@ let timer = null;
 let docking = false;
 let hiddenWithMain = false;
 let chat = null;         // the live chat BrowserWindow
+let chatByApp = false;   // the app itself is closing the chat window (not the user or the window manager)
 let chatReady = null;
 let tabChat = null;      // the chat page inside the main window's Chat tab (a <webview>'s webContents)
 let tabOpen = false;     // the Chat tab is the one selected in the main window
@@ -62,7 +63,30 @@ let settleUntil = 0;      // Linux: window geometry is still changing after a fu
 let resizing = false;     // the user is dragging an edge or corner of the player
 let stable = null;        // the player's bounds before that drag began
 
-const mode = () => (MODES.includes(config.get().settings.playerMode) ? config.get().settings.playerMode : 'docked');
+// A tiling window manager (Hyprland, Sway, niri, i3 and the like) gives every window its place and size, and a
+// window that then sizes itself ends up drawn at one size inside a slot of another. There the player and the chat
+// are plain windows that take whatever they are given: nothing is docked, floated, shrunk to a mini player or fitted
+// to the video's shape (the video sits centred in the window instead). settings.tiledWindows (true or false)
+// overrides the guess, and so do --tiled / --no-tiled.
+const TILERS = /hyprland|sway|niri|river|\bi3\b|bspwm|dwm|qtile|awesome|xmonad|herbstluftwm|leftwm|labwc-tiling|miracle/i;
+let tiledGuess = null;
+function tiled() {
+  if (process.argv.includes('--tiled')) return true;
+  if (process.argv.includes('--no-tiled')) return false;
+  const set = config.get().settings.tiledWindows;
+  if (set === true || set === false) return set;
+  if (tiledGuess === null) {
+    const e = process.env;
+    tiledGuess = process.platform === 'linux'
+      && (!!(e.HYPRLAND_INSTANCE_SIGNATURE || e.SWAYSOCK || e.NIRI_SOCKET || e.I3SOCK) || TILERS.test(`${e.XDG_CURRENT_DESKTOP || ''} ${e.XDG_SESSION_DESKTOP || ''} ${e.DESKTOP_SESSION || ''}`));
+  }
+  return tiledGuess;
+}
+let quitting = false;
+app.on('before-quit', () => { quitting = true; });
+
+// Tiled, the player is always its own window, whatever mode was saved (the setting is left for other desktops).
+const mode = () => (tiled() ? 'detached' : MODES.includes(config.get().settings.playerMode) ? config.get().settings.playerMode : 'docked');
 const alive = () => !!player && !player.isDestroyed();
 const workArea = (r) => screen.getDisplayMatching(r).workArea;
 // The system's "animations off" setting: the windows jump into place instead of gliding.
@@ -178,7 +202,7 @@ function chatBounds(pb) {
 
 // Put the player where its mode says (only docked moves it) and the chat under it.
 function dock() {
-  if (!alive() || player.isFullScreen() || animating) return;
+  if (!alive() || player.isFullScreen() || animating || tiled()) return;
   docking = true;
   let pb = player.getBounds();
   if (mode() === 'docked') {
@@ -226,7 +250,7 @@ function drag(what) {
 // Glide the player (and chat) to new bounds: a new size, or a switch between docked, detached and PiP.
 let anim = null;
 function animateTo(to) {
-  if (!alive() || player.isFullScreen()) return;
+  if (!alive() || player.isFullScreen() || tiled()) return;
   clearInterval(anim);
   const from = player.getBounds();
   const cFrom = chat && !chat.isDestroyed() && chat.isVisible() ? chat.getBounds() : null;
@@ -245,7 +269,7 @@ function animateTo(to) {
 }
 
 function setSize(size) {
-  if (!['small', 'medium', 'large', 'max'].includes(size) || !alive()) return;
+  if (!['small', 'medium', 'large', 'max'].includes(size) || !alive() || tiled()) return;
   const m = mode();
   if (m === 'pip') return;
   send('player:sizeState', size);
@@ -296,7 +320,7 @@ function setCollapsed(on) {
 
 // Remember where a detached or PiP player was left.
 function saveFloat() {
-  if (!alive() || player.isFullScreen() || animating || !player.isVisible()) return;
+  if (!alive() || player.isFullScreen() || animating || !player.isVisible() || tiled()) return;
   const m = mode();
   if (m === 'docked') return;
   const b = player.getBounds();
@@ -312,7 +336,7 @@ function applyMode() {
   player.setSkipTaskbar(m !== 'detached');
   player.setAlwaysOnTop(m === 'pip', 'floating');
   player.setAspectRatio(m === 'pip' ? 16 / 9 : 0);
-  player.setMinimumSize(m === 'pip' ? PIP_MIN : m === 'detached' ? MIN_WIDTH : 0, 0);
+  player.setMinimumSize(m === 'pip' ? PIP_MIN : m === 'detached' && !tiled() ? MIN_WIDTH : 0, 0);
   player.setMinimizable(m === 'detached');
   watchHover(m === 'pip');
   send('player:mode', m);
@@ -335,7 +359,7 @@ function watchHover(on) {
 
 // m = 'docked' | 'detached' | 'pip' | 'unpip' (back to whatever it was before PiP).
 function setMode(m) {
-  if (!alive() || player.isFullScreen()) return mode();
+  if (!alive() || player.isFullScreen() || tiled()) return mode();
   const prev = mode();
   if (m === 'unpip') m = prev === 'pip' ? config.get().settings.playerBeforePip || 'docked' : prev;
   if (!MODES.includes(m) || m === prev) return prev;
@@ -392,12 +416,13 @@ function setTabOpen(on) {
 }
 
 function createChat() {
+  const free = tiled(); // a window of its own that the window manager places (a fixed-size child would be floated)
   chat = new BrowserWindow({
-    x: 0, y: 0, width: 400, height: 300,
+    ...(free ? { width: 380, height: 640, title: 'Twitch Desktop chat' } : { x: 0, y: 0, width: 400, height: 300 }),
     frame: false,
-    parent: player, // rides along with the player, docked or not
+    parent: free ? undefined : player, // rides along with the player, docked or not
     show: false,
-    resizable: false,
+    resizable: free,
     minimizable: false,
     maximizable: false,
     skipTaskbar: true,
@@ -408,6 +433,8 @@ function createChat() {
   chat.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   chat.webContents.on('will-navigate', (e) => e.preventDefault());
   chat.webContents.on('console-message', ({ level, message }) => { if (level === 'warning' || level === 'error') log.error('livechat', message); });
+  // Tiled, the window manager can close the chat window: that is the same as its X (it stays off until asked for).
+  chat.on('close', () => { if (free && !chatByApp && !quitting && alive()) setImmediate(() => setChat(false)); });
   chat.on('closed', () => { chat = null; chatReady = null; });
   chatReady = new Promise((resolve) => chat.webContents.once('did-finish-load', resolve));
   chat.loadFile(path.join(config.ROOT, 'src', 'renderer', 'livechat.html'));
@@ -416,21 +443,22 @@ function createChat() {
 // Show the chat when a live stream is playing, chat is switched on and the player is on screen; hide otherwise.
 async function syncChat() {
   syncTabChat();
-  const want = chatWanted() && !!player && !player.isDestroyed() && player.isVisible() && !player.isFullScreen();
+  // Tiled, chat stays up through fullscreen: hiding and showing it would shuffle the other windows around.
+  const want = chatWanted() && !!player && !player.isDestroyed() && player.isVisible() && (tiled() || !player.isFullScreen());
   send('player:chatState', { available: !!(current && current.kind === 'live') && mode() !== 'pip', on: chatOn() });
   if (!want) {
     if (chat && !chat.isDestroyed() && chat.isVisible()) { chat.webContents.send('livechat:visible', false); chat.hide(); }
     return;
   }
   dock(); // turning chat on can shrink a big player so both fit
-  const cb = chatBounds(player.getBounds());
-  if (!cb) return;
+  const cb = tiled() ? null : chatBounds(player.getBounds());
+  if (!cb && !tiled()) return;
   if (!chat || chat.isDestroyed()) createChat();
   await chatReady;
   if (!chat || chat.isDestroyed()) return;
   chat.webContents.send('livechat:channel', chatMeta());
   if (!chat.isVisible()) {
-    chat.setBounds(cb);
+    if (cb) chat.setBounds(cb);
     chat.setOpacity(0);
     chat.showInactive();
     fadeIn(chat);
@@ -539,7 +567,7 @@ setInterval(async () => {
 
 function prefs() {
   const s = config.get().settings;
-  return { bgLow: s.backgroundLow !== false, audio: !!s.audioMode, volumes: store.get().volumes || {}, raids: raids.enabled() };
+  return { bgLow: s.backgroundLow !== false, audio: !!s.audioMode, volumes: store.get().volumes || {}, raids: raids.enabled(), tiled: tiled() };
 }
 const sendPrefs = () => send('player:prefs', prefs());
 
@@ -772,14 +800,14 @@ function create() {
     player.on('resize', () => {
       clearTimeout(resizeTimer);
       resizeTimer = null;
-      if (docking || animating || dragging || player.isFullScreen() || Date.now() < settleUntil) return note();
+      if (tiled() || docking || animating || dragging || player.isFullScreen() || Date.now() < settleUntil) return note();
       resizing = true;
       resizeTimer = setTimeout(resized, 150);
     });
   } else player.on('resized', resized);
   // A floating player drags its chat along and remembers where it was left.
   player.on('move', () => {
-    if (mode() === 'docked' || animating || player.isFullScreen()) return;
+    if (mode() === 'docked' || animating || player.isFullScreen() || tiled()) return;
     if (chat && !chat.isDestroyed() && chat.isVisible()) { const cb = chatBounds(player.getBounds()); if (cb) chat.setBounds(cb); }
     clearTimeout(saveTimer);
     saveTimer = setTimeout(saveFloat, 400);
@@ -789,7 +817,7 @@ function create() {
   player.on('close', () => {
     noteLeave();
     clearInterval(timer); timer = null;
-    if (chat && !chat.isDestroyed()) chat.close();
+    if (chat && !chat.isDestroyed()) { chatByApp = true; chat.close(); chatByApp = false; }
     if (collapsed) { collapsed = false; main().show(); } // never leave the user with no window
   });
   player.on('closed', () => { setImmediate(syncTabChat); mediaKeys(false); sleepAtEnd = false; raids.watch(null); raids.setSession(null); clearInterval(hoverTimer); hoverTimer = null; hovering = false; clearTimeout(saveTimer); player = null; guest = null; playing = null; current = null; ready = null; onNowPlaying(null); });
@@ -908,7 +936,7 @@ async function play(meta) {
 
   if (!player.isVisible()) {
     const win = main();
-    if (mode() !== 'docked') { player.setBounds(targetBounds()); player.setOpacity(0); player.showInactive(); fadeIn(player); }
+    if (mode() !== 'docked') { if (!tiled()) player.setBounds(targetBounds()); player.setOpacity(0); player.showInactive(); fadeIn(player); }
     else {
       dock();
       if (win.isVisible() && !win.isMinimized()) { player.setOpacity(0); player.showInactive(); fadeIn(player); }

@@ -266,6 +266,8 @@ pl.on('player:load', load);
 pl.on('player:prefs', (p) => {
   const was = prefs;
   prefs = p;
+  // A tiling window manager owns the window: no sizes, docking, mini player or minimise to offer.
+  if (document.body.classList.contains('tiled') !== !!p.tiled) { document.body.classList.toggle('tiled', !!p.tiled); fitHeader(); }
   raidsSocket(raidsWanted());
   if (was.audio !== p.audio || was.bgLow !== p.bgLow) for (const v of views.values()) applyQuality(v);
   renderAudio();
@@ -759,7 +761,7 @@ pl.on('player:chatState', ({ available, on }) => {
   b.hidden = !available;
   b.classList.toggle('on', !!on);
   b.setAttribute('aria-pressed', on ? 'true' : 'false');
-  b.title = on ? 'Hide the chat under the player' : 'Show chat under the player';
+  b.title = prefs.tiled ? (on ? 'Close the chat window' : 'Open chat in its own window') : on ? 'Hide the chat under the player' : 'Show chat under the player';
   fitHeader();
 });
 

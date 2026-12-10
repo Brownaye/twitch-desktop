@@ -102,6 +102,9 @@ header button, .sizes { -webkit-app-region: no-drag; }
 .i-dock, body.detached .i-detach, body.pip .i-detach { display: none; }
 body.detached .i-dock, body.pip .i-dock { display: block; }
 
+/* Under a tiling window manager the window is placed and sized for it. */
+body.tiled .sizes-wrap, body.tiled #b-detach, body.tiled #b-pip, body.tiled #b-min, body.tiled #b-edge { display: none; }
+
 /* PiP: just the video; a slim header slides over the top while the pointer is on the window. */
 body.pip header { position: absolute; top: 0; left: 0; right: 0; z-index: 10; height: 36px; gap: 7px; padding: 0 4px 0 8px; border-bottom: 0; background: linear-gradient(rgba(14, 14, 16, 0.94), rgba(14, 14, 16, 0.6)); opacity: 0; transform: translateY(-6px); pointer-events: none; transition: opacity 0.16s, transform 0.16s; }
 body.pip.hover header { opacity: 1; transform: none; pointer-events: auto; -webkit-app-region: drag; }

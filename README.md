@@ -75,6 +75,10 @@ chmod +x Twitch-Desktop.AppImage
 ./Twitch-Desktop.AppImage
 ```
 
+On a tiling window manager (Hyprland, Sway, niri, i3 and similar) the player and chat are ordinary windows that your
+window manager places and sizes, so there is no docking, mini player or size menu there. If the app guesses wrong,
+set `"tiledWindows": true` or `false` under `settings` in `config.json`.
+
 If it won't start you're probably missing FUSE 2 (`libfuse2` on Ubuntu/Debian, `fuse2` on Arch). Running it from a
 terminal shows the actual error.
 
